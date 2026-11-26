@@ -1,9 +1,0 @@
-компиляция для ubuntu (сохранение в bin\):
- - бот:
-$env:GOOS="linux"; $env:GOARCH="amd64"; go build -ldflags="-s -w" -o bin/dtek-bot-go .
- - агент:
-cd agent
-$env:GOOS="linux"; $env:GOARCH="arm64"; go build -ldflags="-s -w" -o ../bin/rgb-ic-go .
-
-вернуть среду выполнения windows:
-Remove-Item Env:\GOOS -ErrorAction SilentlyContinue; Remove-Item Env:\GOARCH -ErrorAction SilentlyContinue
