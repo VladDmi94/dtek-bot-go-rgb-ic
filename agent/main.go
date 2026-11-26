@@ -122,7 +122,7 @@ func tuyaCfgFromEnv() (tuyaCfg, error) {
 // пропускаются, допускается префикс «export ». Значение берётся как есть — без
 // подстановок и без inline-комментариев (в localKey бывают $ ( { ? #); внешние
 // парные кавычки снимаются. Устойчив к BOM и CRLF (файл правят на Windows).
-func parseEnv(r io.Reader) map[string]string {
+func parseEnv(r io.Reader) (map[string]string, error) {
 	out := map[string]string{}
 	sc := bufio.NewScanner(r)
 	first := true
@@ -148,7 +148,10 @@ func parseEnv(r io.Reader) map[string]string {
 		}
 		out[k] = v
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // loadEnvFile добавляет значения из файла в окружение процесса. Уже заданные
@@ -159,7 +162,11 @@ func loadEnvFile(path string) error {
 		return err
 	}
 	defer f.Close()
-	for k, v := range parseEnv(f) {
+	values, err := parseEnv(f)
+	if err != nil {
+		return fmt.Errorf("read env file %q: %w", path, err)
+	}
+	for k, v := range values {
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
 		}
