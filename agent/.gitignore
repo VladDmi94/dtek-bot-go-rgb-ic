@@ -1,0 +1,6 @@
+bin/
+.env
+*.exe
+*.json
+*.json.corrupt*
+rgb-ic-go

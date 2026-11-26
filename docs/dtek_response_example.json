@@ -1,0 +1,54 @@
+{
+  "result": "boolean — статус выполнения запроса",
+  "updateTimestamp": "string — время последнего обновления (формат: HH:MM DD.MM.YYYY)",
+  "data": {
+    "<house_number>": {
+      "sub_type_reason": ["array of strings — список привязанных очередей/групп, напр. ['GPV1.1']"],
+      "sub_type": "string",
+      "start_date": "string",
+      "end_date": "string",
+      "type": "string",
+      "voluntarily": "null|boolean",
+      "cek": "null|string"
+    }
+  },
+  "fact": {
+    "update": "string — дата и время обновления фактических отключений (DD.MM.YYYY HH:MM)",
+    "today": "number — Unix timestamp текущих суток",
+    "data": {
+      "<unix_timestamp>": {
+        "<group_id>": {
+          "<hour_1_24>": "string — статус питания ('yes' | 'no' | 'maybe' и др.)"
+        }
+      }
+    }
+  },
+  "preset": {
+    "days": { "<day_index_1_7>": "string — название дня недели (1 = Понедельник ... 7 = Воскресенье)" },
+    "days_mini": { "<day_index_1_7>": "string — сокращённое название дня (Пн...Нд)" },
+    "sch_names": { "<group_id>": "string — читаемое название очереди ('GPV1.1' -> 'Черга 1.1')" },
+    "time_zone": {
+      "<hour_index_1_24>": [
+        "string — диапазон часов ('00-01')",
+        "string — время начала ('00:00')",
+        "string — время окончания ('01:00')"
+      ]
+    },
+    "time_type": {
+      "yes": "Світло є",
+      "no": "Світла немає",
+      "maybe": "Можливо відключення",
+      "first": "Світла не буде перші 30 хв.",
+      "second": "Світла не буде другі 30 хв",
+      "mfirst": "Світла можливо не буде перші 30 хв.",
+      "msecond": "Світла можливо не буде другі 30 хв"
+    },
+    "data": {
+      "<group_id>": {
+        "<day_index_1_7>": {
+          "<hour_index_1_24>": "string — тип/статус отрезка из preset.time_type"
+        }
+      }
+    }
+  }
+}

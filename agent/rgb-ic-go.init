@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+
+# Агент розетки Smart RGB-IC Switch (Tuya LAN) — резидентный procd-инстанс.
+# Бинарник:  /usr/bin/rgb-ic-go
+# Настройки: /etc/rgb-ic-go.env (TUYA_*, MQTT_* — chmod 600). Секретов в этом
+# скрипте нет, поэтому его можно хранить в репозитории как есть.
+
+PROG=rgb-ic-go
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance $PROG
+	procd_set_param command /usr/bin/rgb-ic-go -env /etc/rgb-ic-go.env
+	procd_close_instance
+}

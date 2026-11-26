@@ -1,0 +1,6 @@
+.env
+*.bat
+*.exe
+*.json
+!dtek_response_example.json
+dtek-bot-go
