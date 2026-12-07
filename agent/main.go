@@ -75,11 +75,20 @@ import (
 )
 
 const (
-	// время на один опрос розетки (дозвон + ответ)
-	pollTimeout = 15 * time.Second
-
 	// топик по умолчанию (env MQTT_TOPIC переопределяет)
 	defaultMQTTTopic = "rgb/rgb-ic-go"
+)
+
+// Параметры опроса розетки (переменные, а не константы — чтобы тесты могли их сжать).
+var (
+	// общий бюджет одного опроса: все попытки вместе (дозвон + ответ)
+	pollTimeout = 15 * time.Second
+	// сколько ждать ответ с данными в одной попытке (розетка отвечает за доли секунды)
+	readTimeout = 4 * time.Second
+	// сколько попыток сделать, прежде чем объявить розетку недоступной
+	maxAttempts = 3
+	// пауза между попытками
+	retryDelay = 1500 * time.Millisecond
 )
 
 // tuyaCfg — параметры розетки (из окружения / .env).
@@ -122,7 +131,7 @@ func tuyaCfgFromEnv() (tuyaCfg, error) {
 // пропускаются, допускается префикс «export ». Значение берётся как есть — без
 // подстановок и без inline-комментариев (в localKey бывают $ ( { ? #); внешние
 // парные кавычки снимаются. Устойчив к BOM и CRLF (файл правят на Windows).
-func parseEnv(r io.Reader) (map[string]string, error) {
+func parseEnv(r io.Reader) map[string]string {
 	out := map[string]string{}
 	sc := bufio.NewScanner(r)
 	first := true
@@ -148,10 +157,7 @@ func parseEnv(r io.Reader) (map[string]string, error) {
 		}
 		out[k] = v
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out
 }
 
 // loadEnvFile добавляет значения из файла в окружение процесса. Уже заданные
@@ -162,11 +168,7 @@ func loadEnvFile(path string) error {
 		return err
 	}
 	defer f.Close()
-	values, err := parseEnv(f)
-	if err != nil {
-		return fmt.Errorf("read env file %q: %w", path, err)
-	}
-	for k, v := range values {
+	for k, v := range parseEnv(f) {
 		if _, set := os.LookupEnv(k); !set {
 			os.Setenv(k, v)
 		}
@@ -315,23 +317,43 @@ func (a *agent) tick() {
 }
 
 // poll — один опрос: дозвон до розетки и разбор datapoint'ов.
+//
+// Единичный сбой (розетка не успела освободить предыдущее подключение, потерялся
+// кадр) не должен превращаться в {"online":false}, поэтому неудачная попытка
+// повторяется — до maxAttempts раз в пределах pollTimeout. Недоступной розетка
+// объявляется, только когда не удалась каждая попытка.
 func poll(logger *log.Logger) report {
 	ctx, cancel := context.WithTimeout(context.Background(), pollTimeout)
 	defer cancel()
 
-	out := report{}
-	dps, err := readState(ctx)
-	if err != nil {
-		logger.Printf("розетка недоступна: %s", err)
-		return out
+	var errs []string
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		dps, err := readState(ctx)
+		if err == nil {
+			if len(errs) > 0 {
+				logger.Printf("розетка ответила с %d-й попытки (сбои: %s)", attempt, strings.Join(errs, "; "))
+			}
+			out := report{Online: true}
+			if v, ok := dps["106"].(float64); ok { // В (raw × 10)
+				volts := v / 10
+				out.Voltage = &volts
+			}
+			return out
+		}
+		errs = append(errs, err.Error())
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryDelay):
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
-
-	out.Online = true
-	if v, ok := dps["106"].(float64); ok { // В (raw × 10)
-		volts := v / 10
-		out.Voltage = &volts
-	}
-	return out
+	logger.Printf("розетка недоступна (попыток: %d): %s", len(errs), strings.Join(errs, "; "))
+	return report{}
 }
 
 // printReport — печать report (одноразовый режим).
@@ -373,13 +395,30 @@ func readState(ctx context.Context) (map[string]any, error) {
 	if err := c.Query(); err != nil {
 		return nil, err
 	}
-	m, err := c.Recv()
-	if err != nil {
+
+	// Перед ответом розетка может прислать служебные кадры (heartbeat, подтверждение
+	// без данных, status-push): их пропускаем и ждём кадр с datapoint'ами.
+	// Recv сам по себе без таймаута (ctx действует только на Dial), поэтому задаём
+	// deadline — иначе молчащая розетка повесила бы опрос навсегда.
+	deadline := time.Now().Add(readTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := c.SetReadDeadline(deadline); err != nil {
 		return nil, err
 	}
-	dps, ok := tuyalan.DPS(m.Payload)
-	if !ok {
-		return nil, fmt.Errorf("не удалось разобрать ответ розетки: %q", m.Payload)
+	skipped := 0
+	for {
+		m, err := c.Recv()
+		if err != nil {
+			if skipped > 0 {
+				return nil, fmt.Errorf("ответ с данными не получен (служебных кадров: %d): %w", skipped, err)
+			}
+			return nil, fmt.Errorf("ответ не получен: %w", err)
+		}
+		if dps, ok := tuyalan.DPS(m.Payload); ok {
+			return dps, nil
+		}
+		skipped++
 	}
-	return dps, nil
 }

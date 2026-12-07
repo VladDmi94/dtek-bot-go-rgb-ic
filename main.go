@@ -8,8 +8,8 @@
 // Переменные окружения (или .env):
 //
 //	TELEGRAM_BOT_TOKEN (обязательно)
-//	DTEK_STREET        (обязательно; улица, как на сайте ДТЭК)
-//	DTEK_HOUSE         (обязательно; номер дома, как на сайте ДТЭК)
+//	DTEK_STREET        (обязательно; улица в написании, как на сайте ДТЭК)
+//	DTEK_HOUSE         (обязательно; номер дома)
 //	POLL_INTERVAL      (секунды, по умолчанию 60)
 //	STATE_FILE         (путь к файлу состояния, по умолчанию state.json рядом с бинарником)
 //
@@ -20,6 +20,7 @@
 //	MQTT_PASS          пароль
 //	MQTT_TOPIC         топик (по умолчанию rgb/rgb-ic-go)
 //	MQTT_STALE_AFTER   секунд тишины агента до «роутер недоступен» (по умолчанию 150)
+//	MQTT_CONFIRM_AFTER секунд непрерывного online:false до статуса «нет питания» (по умолчанию 50)
 //
 // Логика сообщений:
 //   - изменилось РЕАЛЬНОЕ расписание группы дома (schedule_fingerprint)
@@ -1029,6 +1030,13 @@ func initPower() {
 			cfg.StaleAfter = time.Duration(n) * time.Second
 		} else {
 			logger.Printf("MQTT_STALE_AFTER=%q некорректен, использую значение по умолчанию", s)
+		}
+	}
+	if s := os.Getenv("MQTT_CONFIRM_AFTER"); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			cfg.ConfirmAfter = time.Duration(n) * time.Second
+		} else {
+			logger.Printf("MQTT_CONFIRM_AFTER=%q некорректен, использую значение по умолчанию", s)
 		}
 	}
 	cl := mqttclient.New(cfg, logger)

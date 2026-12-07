@@ -9,8 +9,10 @@
 //     быстро (короткий сбой, рестарт), «🟢 06:25» не сбрасывается, а если молчал
 //     дольше staleAfter — начинается новый отсчёт;
 //   - online:false без lwt — агент жив, розетка не отвечает. Подтверждается
-//     (no_power) только вторым подряд false: один неудачный опрос розетки
-//     (агент не повторяет Recv) не должен давать ложное 🔴;
+//     (no_power), только когда false держится без перерыва не меньше
+//     confirmAfter (по умолчанию 50 с; при периоде агента 60 с это 2 сообщения,
+//     при 30 с — 3): кратковременные сбои опроса розетки не должны давать ложное 🔴.
+//     Любое online:true в это окно сбрасывает ожидание;
 //   - страховка для старого агента (LWT без поля lwt — неотличим от обычного
 //     false) и «тихо зависшего» канала: если дольше staleAfter (по умолчанию
 //     150 с) нет ни одного сообщения от агента — состояние Unknown.
@@ -70,11 +72,17 @@ type Snapshot struct {
 // DefaultStaleAfter — два цикла агента (2×60 с) плюс запас.
 const DefaultStaleAfter = 150 * time.Second
 
+// DefaultConfirmAfter — сколько должно непрерывно идти online:false, чтобы это
+// считалось «розетка без питания». Не привязано к периоду агента: покрывает
+// и 60 с (2 сообщения), и 30 с (3 сообщения).
+const DefaultConfirmAfter = 50 * time.Second
+
 // Machine — потокобезопасная state-машина.
 type Machine struct {
-	mu         sync.Mutex
-	now        func() time.Time
-	staleAfter time.Duration
+	mu           sync.Mutex
+	now          func() time.Time
+	staleAfter   time.Duration
+	confirmAfter time.Duration
 
 	committed State
 	since     time.Time
@@ -91,14 +99,17 @@ type Machine struct {
 }
 
 // NewMachine создаёт машину; now == nil -> time.Now.
-func NewMachine(staleAfter time.Duration, now func() time.Time) *Machine {
+func NewMachine(staleAfter, confirmAfter time.Duration, now func() time.Time) *Machine {
 	if now == nil {
 		now = time.Now
 	}
 	if staleAfter <= 0 {
 		staleAfter = DefaultStaleAfter
 	}
-	m := &Machine{now: now, staleAfter: staleAfter}
+	if confirmAfter <= 0 {
+		confirmAfter = DefaultConfirmAfter
+	}
+	m := &Machine{now: now, staleAfter: staleAfter, confirmAfter: confirmAfter}
 	m.connectedAt = now()
 	return m
 }
@@ -192,8 +203,9 @@ func (m *Machine) Message(p Payload, retained bool) {
 	case !m.pending:
 		m.pending = true
 		m.pendingAt = now
-	case !retained:
-		// второе подряд false от живого агента: розетка действительно не отвечает
+	case !retained && now.Sub(m.pendingAt) >= m.confirmAfter:
+		// false держится не меньше confirmAfter, и это живой агент: розетка действительно
+		// не отвечает (раньше времени подтверждения — остаёмся в ожидании)
 		m.committed = StateNoPower
 		m.since = m.pendingAt
 		m.voltage = nil

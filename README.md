@@ -18,16 +18,16 @@ Wi-Fi розетка Tuya опрашивается агентом на OpenWRT �
  [роутер OpenWRT]                             [VPS]
 ┌───────────────────────────┐                ┌────────────────────────────────────────┐
 │ розетка Tuya (LAN)        │                │ stunnel  :8883 (TLS) ──┐               │
-│        ▲ опрос 60 с       │   TLS 8883     │                        ▼               │
+│        ▲ опрос розетки    │   TLS 8883     │                        ▼               │
 │ агент /usr/bin/rgb-ic-go  │ ═════════════▶ │ mosquitto 127.0.0.1:1883 (plain, auth) │
 │ (procd, respawn)          │                │                        │               │
 └───────────────────────────┘                │                        ▼               │
                                              │ бот dtek-bot-go ──▶ Telegram (чаты)    │
-                                             │   ▲ опрос ДТЭК каждые 60 с             │
+                                             │   ▲ опрос ДТЭК по таймеру              │
                                              └────────────────────────────────────────┘
 ```
 
-- Агент раз в 60с подключается к розетке (локальный протокол Tuya, без облака) и
+- Агент периодически (по умолчанию раз в 60с, флаг `-interval`) подключается к розетке (локальный протокол Tuya, без облака) и
   публикует JSON-отчёт в топик `rgb/rgb-ic-go` (QoS 1, retained).
 - Брокер mosquitto из Ubuntu собран **без TLS**, поэтому TLS для внешних клиентов
   (агента) терминирует `stunnel` на порту 8883, дальше трафик идёт plain на
@@ -118,8 +118,11 @@ dtek-bot-go/
 Правила бота (`pkg/mqttclient/status.go`):
 
 - `online:true` → `🟢 ЧЧ:ММ · ⚡️ N V`.
-- Два подряд `online:false` → `🔴 ЧЧ:ММ`. Первое `false` не подтверждено и
-  не меняет карточку (защита от одиночного неудачного опроса розетки).
+- `online:false`, который держится **непрерывно** не меньше `MQTT_CONFIRM_AFTER`
+  (по умолчанию 50 с: это 2 сообщения при периоде агента 60 с и 3 при 30 с) →
+  `🔴 ЧЧ:ММ`. Пока идёт ожидание, карточка не меняется, а любое `online:true`
+  сбрасывает его (защита от кратковременных сбоев опроса розетки). Время в строке —
+  момент первого `false`.
 - `lwt:true` → блок скрывается сразу. Если агент вернулся быстро (меньше 150 с),
   время смены сохраняется; если молчал дольше, отсчёт начинается заново.
 - Страховка: 150 с тишины от агента (старый агент без `lwt`, подвисший канал) → блок скрыт.
@@ -143,7 +146,8 @@ dtek-bot-go/
 | `MQTT_BROKER` | пусто = выключено | например `127.0.0.1:1883` |
 | `MQTT_USER`, `MQTT_PASS` | — | учётные данные брокера |
 | `MQTT_TOPIC` | `rgb/rgb-ic-go` | топик |
-| `MQTT_STALE_AFTER` | `150` | секунд тишины агента до «роутер недоступен» |
+| `MQTT_STALE_AFTER` | `150` | секунд тишины агента до «роутер недоступен» (при периоде агента 30 с достаточно 90) |
+| `MQTT_CONFIRM_AFTER` | `50` | секунд непрерывного «розетка не отвечает» до статуса 🔴 |
 
 ClientID бота в MQTT — `dtek-bot` (у агента другой: `rgb-ic-go-router`).
 
@@ -222,7 +226,7 @@ chmod 600 /etc/rgb-ic-go.env          # scp с Windows уже даёт rw-------
 - shebang `#!/bin/sh /etc/rc.common`; CLI-обёртки `init.d` нет — скрипт
   запускается напрямую (`/etc/init.d/rgb-ic-go start|stop|status|enable|disable`);
 - работает только общий `procd_set_param <тип> ...`;
-- stdout/stderr уходят в `/dev/null` (отчёт раз в 60с засорял бы syslog),
+- stdout/stderr уходят в `/dev/null` (отчёт каждый цикл засорял бы syslog),
   наблюдаемость — через MQTT; respawn при падении — по умолчанию в procd.
 
 Самодиагностика без procd:
@@ -234,7 +238,11 @@ chmod 600 /etc/rgb-ic-go.env          # scp с Windows уже даёт rw-------
 
 ## Поведение агента
 
-- Каждые 60 с: опрос розетки (таймаут 15 с), отчёт в stdout и в MQTT (QoS 1, retained).
+- Раз в период `-interval` (по умолчанию 60 с, у меня в init-скрипте `-interval 30s`):
+  опрос розетки, отчёт в stdout и в MQTT (QoS 1, retained). После смены флага — `stop` и `start`.
+- Опрос устойчив к сбоям: служебные кадры без данных (heartbeat, подтверждения)
+  пропускаются, ожидание ответа ограничено 4 с, неудачная попытка повторяется до 3 раз
+  в пределах 15 с. `online:false` публикуется, только если не удалась каждая попытка.
 - `voltage` — DP 106 × 10; поле отсутствует, если розетка его не прислала.
 - LWT: `{"online":false,"lwt":true}` (QoS 1, retained). Остановка процесса
   (`stop`, падение, пропажа сети) заставляет брокер опубликовать его.
@@ -370,7 +378,7 @@ sudo env -i /usr/local/bin/stunnel-cert-check.sh; echo "код: $?"    # руч�
 | VPS `/etc/mosquitto/passwd` | пароль MQTT (`mosquitto:mosquitto`, 640) |
 | VPS `/etc/stunnel/stunnel.conf` | stunnel (TLS 8883 → 127.0.0.1:1883) |
 | VPS `/root/cert/example.com/` | сертификаты (`fullchain.pem`, `privkey.pem`) |
-| VPS `/usr/local/bin/stunnel-cert-check.sh` | страж сертификата (cron 03:17) |
+| VPS `/usr/local/bin/stunnel-cert-check.sh` | страж сертификата (cron 00:03) |
 | VPS рядом с ботом: `.env`, `state.json` | настройки и состояние бота |
 | Роутер `/usr/bin/rgb-ic-go` | бинарник агента (aarch64, static) |
 | Роутер `/etc/rgb-ic-go.env` | секреты агента (chmod 600) |
@@ -407,6 +415,9 @@ sudo mosquitto_sub -h example.com -p 8883 --tls-use-os-certs \
 # 4) retained-сообщение (свежий отчёт):
 sudo mosquitto_sub -h example.com -p 8883 --tls-use-os-certs \
   -u rgbic -P '<ПАРОЛЬ>' -t 'rgb/rgb-ic-go' -v -C 1
+
+# 5) поток отчётов с временными метками (видны паузы и серии online:false):
+mosquitto_sub -h 127.0.0.1 -p 1883 -u rgbic -P '<ПАРОЛЬ>' -t 'rgb/rgb-ic-go' -F '%I %p'
 ```
 
 `--cafile` у `mosquitto_sub` может ругаться «certificate verify failed» (особенность
@@ -418,7 +429,7 @@ trust-store); `--tls-use-os-certs` — именно так проверяет Go
 # online
 mosquitto_pub -h 127.0.0.1 -p 1883 -u rgbic -P '<ПАРОЛЬ>' -t 'rgb/rgb-ic-go' \
   -m '{"online":true,"voltage":228.4}' -q 1 -r
-# no_power (опубликовать дважды с паузой: нужно два подряд false)
+# no_power (повторять раз в 30 с минуту: false должен держаться ≥ MQTT_CONFIRM_AFTER)
 mosquitto_pub -h 127.0.0.1 -p 1883 -u rgbic -P '<ПАРОЛЬ>' -t 'rgb/rgb-ic-go' \
   -m '{"online":false}' -q 1 -r
 # агент/роутер недоступны (то, что публикует брокер как LWT)
@@ -465,7 +476,7 @@ sudo systemctl restart mosquitto
 
 | Симптом | Что смотреть |
 |---|---|
-| Блока «Сейчас» нет в карточке | Бот: задан ли `MQTT_BROKER`, есть ли в логе «MQTT: подключено». Агент: `sub -C 1` вернул свежий отчёт? Если там `lwt:true` или тишина — агент/роутер недоступны. Если отчёт `online:false` без `lwt` меньше двух циклов — ждёт подтверждения |
+| Блока «Сейчас» нет в карточке | Бот: задан ли `MQTT_BROKER`, есть ли в логе «MQTT: подключено». Агент: `sub -C 1` вернул свежий отчёт? Если там `lwt:true` или тишина — агент/роутер недоступны. Если `online:false` (без `lwt`) идёт меньше `MQTT_CONFIRM_AFTER` — ждёт подтверждения |
 | Блок пропал надолго, `sub -C 1` показывает `lwt:true` | Агент не подключается: сертификат stunnel (проверьте даты, см. выше), пароль, сеть/DNS на роутере, ufw 8883 |
 | `sub -C 1` ничего не возвращает | Жив ли процесс на роутере: `ps \| grep rgb-ic-go`; `/etc/init.d/rgb-ic-go status` |
 | Агент жив, но не коннектится | TLS: `openssl s_client -connect example:8883 -servername example.com`; пароль: `mosquitto_sub -d` — «Protocol error» = аутентификация |
@@ -474,6 +485,7 @@ sudo systemctl restart mosquitto
 | `Unknown configuration variable "ca_certificate"` | В конфиге mosquitto лишние TLS-опции: брокер без TLS, убрать (TLS держит stunnel) |
 | `Address already in use (98)` у stunnel | `sudo pkill stunnel4`, затем `service stunnel4 start`; `ss -lntp \| grep 8883` |
 | «Insecure file permissions on .../privkey.pem» | Предупреждение (файлы в `/root`), можно игнорировать |
+| Иногда проскакивает 🔴 при живой сети | Смотреть, что реально публикует агент (п. 5 в «Проверка каждого слоя руками»). Если приходят `online:false` по одному-два раза подряд — агент не смог опросить розетку: включите на время лог агента (`procd_set_param stdout 1` и `stderr 1` в init-скрипте, затем `logread -e rgb-ic-go`): строки «ответила с N-й попытки» и «недоступна (попыток: 3)» покажут причину. Реже опрашивать розетку (`-interval 60s`) или проверить, не держит ли её LAN-подключение другое приложение |
 | Напряжения нет в строке «Сейчас» | Розетка прислала ответ без DP 106: поле `voltage` отсутствует, `online` при этом true |
 | Агент «завис» | `/usr/bin/rgb-ic-go -once -env /etc/rgb-ic-go.env`; при LAN-проблемах `ping <TUYA_ADDR>` |
 

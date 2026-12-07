@@ -17,6 +17,10 @@ type Config struct {
 	Topic      string        // по умолчанию rgb/rgb-ic-go
 	ClientID   string        // по умолчанию dtek-bot (НЕ rgb-ic-go-router — это ID агента)
 	StaleAfter time.Duration // по умолчанию DefaultStaleAfter
+
+	// ConfirmAfter — сколько непрерывно должно идти online:false до статуса «нет
+	// питания»; по умолчанию DefaultConfirmAfter.
+	ConfirmAfter time.Duration
 }
 
 // Client — paho-подписчик + state-машина.
@@ -46,7 +50,7 @@ func New(cfg Config, logger *log.Logger) *Client {
 		cfg.ClientID = "dtek-bot"
 	}
 	cl := &Client{
-		m:      NewMachine(cfg.StaleAfter, nil),
+		m:      NewMachine(cfg.StaleAfter, cfg.ConfirmAfter, nil),
 		topic:  cfg.Topic,
 		logger: logger,
 	}

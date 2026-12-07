@@ -12,6 +12,6 @@ USE_PROCD=1
 
 start_service() {
 	procd_open_instance $PROG
-	procd_set_param command /usr/bin/rgb-ic-go -env /etc/rgb-ic-go.env -interval 60s
+	procd_set_param command /usr/bin/rgb-ic-go -env /etc/rgb-ic-go.env -interval 30s
 	procd_close_instance
 }
