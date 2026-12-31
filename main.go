@@ -49,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -654,6 +655,11 @@ func fpHasCurrentDays(fp *string, now time.Time) bool {
 	return false
 }
 
+// jitter — случайная пауза в пределах interval ± 25%.
+func jitter(interval time.Duration) time.Duration {
+	return interval - interval/4 + rand.N(interval/2+1)
+}
+
 // pollLoop — бесконечный цикл: любые ошибки логируются, цикл не падает.
 func pollLoop(b *tb.Bot, client *DtekClient, interval time.Duration) {
 	for {
@@ -824,7 +830,7 @@ func pollLoop(b *tb.Bot, client *DtekClient, interval time.Duration) {
 		}
 		STATE.mu.Unlock()
 
-		time.Sleep(interval)
+		time.Sleep(jitter(interval))
 	}
 }
 

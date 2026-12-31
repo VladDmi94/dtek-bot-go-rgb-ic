@@ -1547,7 +1547,7 @@ type DtekClient struct {
 	mu     sync.Mutex
 }
 
-var dtekUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+var dtekUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 
 var dtekBaseHeaders = map[string]string{
 	"Accept":           "application/json, text/javascript, */*; q=0.01",
@@ -1570,7 +1570,10 @@ func (c *DtekClient) RefreshToken() error {
 	body := resp.Ok().Body.String().Unwrap().Std()
 	token := extractCSRFToken(body)
 	if token == "" {
-		return &DtekError{"Не удалось получить CSRF-токен"}
+		// статус, размер и признак антибота — чтобы по логу было видно причину
+		return dtekErrorf("%w (HTTP %d, %d байт, Incapsula: %t)",
+			&DtekError{"Не удалось получить CSRF-токен"},
+			resp.Ok().StatusCode, len(body), strings.Contains(body, "Incapsula"))
 	}
 	c.mu.Lock()
 	c.csrf = token
@@ -1622,6 +1625,7 @@ func (c *DtekClient) FetchRaw() (map[string]any, error) {
 	c.mu.Unlock()
 	if !hasToken {
 		if err := c.RefreshToken(); err != nil {
+			c.Close() // не тащим cookies неудачной попытки в следующий опрос
 			return nil, err
 		}
 	}
@@ -1630,6 +1634,7 @@ func (c *DtekClient) FetchRaw() (map[string]any, error) {
 		// токен мог протухнуть, сессия — сломаться: пересоздаём и повторяем
 		c.Close()
 		if err := c.RefreshToken(); err != nil {
+			c.Close()
 			return nil, err
 		}
 		return c.post()

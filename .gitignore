@@ -5,6 +5,7 @@ bin/
 *.json
 *.json.corrupt*
 !dtek_response_example.json
+*.html
 ajax.go
 dtek-bot-go
 rgb-ic-go
